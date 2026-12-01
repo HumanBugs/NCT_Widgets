@@ -11,6 +11,10 @@
 - 小组件
 - 实时活动
 
+## 截图
+
+![Widget](./attachments/Widget.png)
+
 ## 安装
 
 下载项目，把 `./NCTBus` 复制到 Scripting 脚本文件夹内，运行。

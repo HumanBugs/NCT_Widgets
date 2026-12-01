@@ -15,6 +15,10 @@ The project requires [Scripting](https://www.scripting.fun/). A paid membership 
 - Widgets
 - Live Activities
 
+## Screenshot
+
+![Widget](./attachments/Widget.png)
+
 ## Installation
 
 Download the project, copy `./NCTBus` into the Scripting scripts folder, and run the script.
