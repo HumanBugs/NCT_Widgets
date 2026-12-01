@@ -5,17 +5,38 @@ export const defaultTicketURL = "group.uk.co.nctx.mobile://"
 
 type LegacyWatch = Omit<Watch, "windows"> & { days: number[]; start: string; end: string }
 
+function mergeWatches(watches: Watch[]): Watch[] {
+  const merged = new Map<string, Watch>()
+  for (const watch of watches) {
+    const key = JSON.stringify([watch.stop.code, [...new Set(watch.lines)].sort()])
+    const previous = merged.get(key)
+    const windows = [...(previous?.windows ?? []), ...watch.windows]
+    const seen = new Set<string>()
+    const uniqueWindows = windows.filter(window => {
+      const schedule = window.kind === "date" ? window.date : [...new Set(window.days)].sort()
+      const key = JSON.stringify([window.kind, window.start, window.end, schedule])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    merged.set(key, { ...(previous ?? watch), windows: uniqueWindows })
+  }
+  return [...merged.values()]
+}
+
 export function readWatches(): Watch[] {
   const saved = Storage.get<(Watch | LegacyWatch)[]>("nct.watches.v1") ?? []
-  return saved.map(watch => {
+  return mergeWatches(saved.map(watch => {
     if ("windows" in watch) return watch
     const { days, start, end, ...details } = watch
     return { ...details, windows: [{ id: watch.id + ":legacy", kind: "weekly", days, start, end }] }
-  })
+  }))
 }
 
 export function saveWatches(watches: Watch[]) {
-  if (!Storage.set("nct.watches.v1", watches)) throw new Error(strings.watchSaveError)
+  const merged = mergeWatches(watches)
+  if (!Storage.set("nct.watches.v1", merged)) throw new Error(strings.watchSaveError)
+  return merged
 }
 
 export function readTicketURL() {

@@ -105,8 +105,7 @@ function Home() {
   }, [watches])
 
   function persist(values: Watch[]) {
-    saveWatches(values)
-    setWatches(values)
+    setWatches(saveWatches(values))
     scheduler.current?.wake()
     void Widget.reloadAll()
   }
@@ -160,6 +159,13 @@ function Home() {
     }
   }
 
+  const byStop = new Map<string, Watch[]>()
+  for (const watch of watchesByDistance(watches, location)) {
+    const group = byStop.get(watch.stop.code)
+    if (group) group.push(watch)
+    else byStop.set(watch.stop.code, [watch])
+  }
+
   return <NavigationStack>
     <List navigationTitle={strings.appTitle}>
       <Section>
@@ -172,26 +178,31 @@ function Home() {
           {activityCheck ? timeLabel(activityCheck.time) + " · " + activityCheck.message : strings.checkingWindows}
         </Text>
       </Section> : null}
-      {watchesByDistance(watches, location).map(watch => {
-        const board = boards[watch.stop.code]
-        const visits = matchingVisits(board?.visits ?? [], [watch], true)
-        const distance = location ? " · " + strings.distance(Math.round(distanceMeters(location, watch.stop))) : ""
-        return <Section key={watch.id} header={<Text>{watch.stop.name}</Text>}>
-          <VStack alignment="leading" spacing={3}>
-            <Text font="subheadline">{watch.lines.join(strings.listSeparator)}</Text>
-            {watch.windows.map(window => <Text key={window.id} font="caption">{windowLabel(window)}</Text>)}
-            <Text font="caption" foregroundStyle="secondaryLabel">
-              {watch.stop.code + distance + " · " + (inWindow(watch, Date.now()) ? strings.insideWindow : strings.outsideWindow)
-                + (board && !board.error ? " · " + strings.updatedAt(timeLabel(board.time)) : "")}
-            </Text>
-          </VStack>
+      {[...byStop.values()].map(group => {
+        const { stop } = group[0]
+        const board = boards[stop.code]
+        const visits = matchingVisits(board?.visits ?? [], group, true)
+        const distance = location ? " · " + strings.distance(Math.round(distanceMeters(location, stop))) : ""
+        const now = Date.now()
+        return <Section key={stop.code} header={<Text>{stop.name}</Text>}>
+          {group.flatMap(watch => [
+            <VStack key={watch.id} alignment="leading" spacing={3}>
+              <Text font="subheadline">{watch.lines.join(strings.listSeparator)}</Text>
+              {watch.windows.map(window => <Text key={window.id} font="caption">{windowLabel(window)}</Text>)}
+            </VStack>,
+            <Button key={watch.id + ":edit"} title={strings.editWatch} action={() => edit(watch)} />,
+            <Button key={watch.id + ":delete"} title={strings.deleteWatch}
+              role="destructive" action={() => remove(watch)} />,
+          ])}
+          <Text font="caption" foregroundStyle="secondaryLabel">
+            {stop.code + distance + " · " + (group.some(watch => inWindow(watch, now)) ? strings.insideWindow : strings.outsideWindow)
+              + (board && !board.error ? " · " + strings.updatedAt(timeLabel(board.time)) : "")}
+          </Text>
           {!board || board.error || !visits.length
             ? <Text foregroundStyle="secondaryLabel">
               {!board ? strings.loading : board.error ?? strings.noArrivalsInWindow}
             </Text> : null}
           {visits.map((visit, index) => <ArrivalRow key={index} visit={visit} />)}
-          <Button title={strings.editWatch} action={() => edit(watch)} />
-          <Button title={strings.deleteWatch} role="destructive" action={() => remove(watch)} />
         </Section>
       })}
       <Section header={<Text>{strings.quickActions}</Text>}>

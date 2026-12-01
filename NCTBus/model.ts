@@ -54,6 +54,11 @@ function clock(time: number) {
   return { day, date, hhmm: parts.hour + ":" + parts.minute }
 }
 
+export function londonDay() {
+  const { day, date } = clock(Date.now())
+  return { day, date }
+}
+
 export function timeLabel(time: number) {
   return clock(time).hhmm
 }

@@ -2,11 +2,11 @@
 
 [简体中文](./readme_CN.md)
 
-Translated by GPT-6.2-Sol. In case of any doubt, the Simplified Chinese version shall prevail.
+In case of any doubt, the Simplified Chinese version shall prevail.
 
 This project shows upcoming arrivals for NCT Buses by stop, route, and time window in iOS widgets and Live Activities.
 
-The project requires [Scripting](https://www.scripting.fun/). A paid membership is only needed to keep the script running in the background.
+The project requires [Scripting](https://www.scripting.fun/). Background execution and the on-device Apple Intelligence model require Scripting Pro.
 
 > If you have an Apple Developer account, you can also ask AI to turn this project into a native iOS app.
 
@@ -14,6 +14,7 @@ The project requires [Scripting](https://www.scripting.fun/). A paid membership 
 
 - Widgets
 - Live Activities
+- Fill in bus watches from natural language with Apple Intelligence
 
 ## Screenshot
 
@@ -22,6 +23,15 @@ The project requires [Scripting](https://www.scripting.fun/). A paid membership 
 ## Installation
 
 Download the project, copy `./NCTBus` into the Scripting scripts folder, and run the script.
+
+## Using Apple Intelligence in the cloud
+
+1. In Shortcuts, create a shortcut named `NCTBus Apple Intelligence`.
+2. Add the **Use Model** action and select **Private Cloud Compute**. Set the prompt to **Shortcut Input**, turn off **Follow Up**, and set the output to text.
+
+> [!WARNING]
+>
+> The model can make mistakes. Check the details before adding a watch.
 
 ## Notes
 
