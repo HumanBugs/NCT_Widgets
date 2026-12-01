@@ -1,10 +1,12 @@
 import {
-  Button, List, Navigation, NavigationStack, Script, Section, Text, useEffect, useRef, useState, VStack, Widget,
+  Button, List, Navigation, NavigationStack, Script, Section, Text, Toggle, useEffect, useRef, useState, VStack, Widget,
 } from "scripting"
 import { strings } from "./localization"
-import { stopLive, watchSchedule } from "./activity"
+import { isLivePaused, resumeLive, stopLive, watchSchedule } from "./activity"
 import { ArrivalRow } from "./arrival_views"
+import { backgroundLocationEnabled, setBackgroundLocationEnabled } from "./background_location"
 import { loadVisits } from "./bus"
+import { diagnosticEnvironment, diagnosticsEnabled, exportDiagnostics, logDiagnostic, setDiagnosticsEnabled } from "./diagnostics"
 import { WatchEditor } from "./editor"
 import {
   distanceMeters, errorText, inWindow, matchingVisits, timeLabel, watchesByDistance, windowLabel,
@@ -13,35 +15,30 @@ import {
 import { defaultTicketURL, locate, readTicketURL, readWatches, saveWatches } from "./state"
 
 type Board = { visits: Visit[]; time: number; error?: string }
+type ActivityCheck = { time: number; message: string }
+type StatusListener = (check: ActivityCheck) => void
+type HomeProps = {
+  scheduler: ReturnType<typeof watchSchedule>
+  observeActivity: (listener: StatusListener) => () => void
+}
 
-function Home() {
+function Home({ scheduler, observeActivity }: HomeProps) {
   const [watches, setWatches] = useState(readWatches)
   const [boards, setBoards] = useState<Record<string, Board>>({})
   const [location, setLocation] = useState<Coordinates | null>(null)
   const [locationUnavailable, setLocationUnavailable] = useState(false)
   const [notice, setNotice] = useState("")
-  const [activityCheck, setActivityCheck] = useState<{ time: number; message: string } | null>(null)
+  const [activityCheck, setActivityCheck] = useState<ActivityCheck | null>(null)
+  const [livePaused, setLivePaused] = useState(isLivePaused)
+  const [useBackgroundLocation, setUseBackgroundLocation] = useState(backgroundLocationEnabled)
+  const [recordDiagnostics, setRecordDiagnostics] = useState(diagnosticsEnabled)
   const [ticketURL] = useState(readTicketURL)
   const settingsBusy = useRef(false)
-  const scheduler = useRef<ReturnType<typeof watchSchedule> | null>(null)
-
-  useEffect(() => {
-    const instance = watchSchedule(message => setActivityCheck({ time: Date.now(), message }))
-    scheduler.current = instance
-    instance.wake()
-    const onPhase = (phase: "active" | "inactive" | "background") => {
-      if (phase === "active") instance.resume()
-    }
-    const events = typeof AppEvents === "undefined" ? undefined : AppEvents.scenePhase
-    events?.addListener(onPhase)
-    const unlisten = typeof Script.onResume === "function" ? Script.onResume(instance.resume) : undefined
-    return () => {
-      events?.removeListener(onPhase)
-      unlisten?.()
-      scheduler.current = null
-      void instance.close().catch(error => console.error(errorText(error)))
-    }
-  }, [])
+  const activityActionBusy = useRef(false)
+  useEffect(() => observeActivity(check => {
+    setActivityCheck(check)
+    setLivePaused(isLivePaused())
+  }), [observeActivity])
 
   useEffect(() => {
     const codes = [...new Set(watches.map(watch => watch.stop.code))]
@@ -106,8 +103,38 @@ function Home() {
 
   function persist(values: Watch[]) {
     setWatches(saveWatches(values))
-    scheduler.current?.wake()
+    setLivePaused(isLivePaused())
+    scheduler.wakeInForeground()
     void Widget.reloadAll()
+  }
+
+  function changeBackgroundLocation(value: boolean) {
+    try {
+      setBackgroundLocationEnabled(value)
+      setUseBackgroundLocation(value)
+      setNotice("")
+      scheduler.wakeInForeground()
+    } catch (error) {
+      setNotice(errorText(error))
+    }
+  }
+
+  async function changeDiagnostics(value: boolean) {
+    try {
+      setDiagnosticsEnabled(value)
+      setRecordDiagnostics(value)
+      if (value) scheduler.wake()
+    } catch (error) {
+      await Dialog.alert({ title: strings.diagnostics, message: errorText(error), buttonLabel: strings.ok })
+    }
+  }
+
+  async function exportLog() {
+    try {
+      await exportDiagnostics()
+    } catch (error) {
+      await Dialog.alert({ title: strings.diagnostics, message: errorText(error), buttonLabel: strings.ok })
+    }
   }
 
   async function edit(watch?: Watch) {
@@ -139,13 +166,23 @@ function Home() {
     }
   }
 
-  async function endLive() {
+  async function changeLivePause(resume: boolean) {
+    if (activityActionBusy.current) return
+    activityActionBusy.current = true
     try {
-      await stopLive()
-      scheduler.current?.wake()
-      setNotice(strings.activityPaused)
+      if (resume) resumeLive()
+      else {
+        const stopping = stopLive()
+        scheduler.stopUnusedLocation()
+        await stopping
+      }
+      setNotice("")
     } catch (error) {
       setNotice(errorText(error))
+    } finally {
+      activityActionBusy.current = false
+      setLivePaused(isLivePaused())
+      scheduler.wakeInForeground()
     }
   }
 
@@ -208,19 +245,72 @@ function Home() {
       <Section header={<Text>{strings.quickActions}</Text>}>
         <Button title={ticketURL === defaultTicketURL ? strings.openNCTX : strings.openTickets}
           systemImage="qrcode" action={openTickets} />
-        <Button title={strings.endActivity} action={endLive} />
+        <Button title={livePaused ? strings.resumeActivity : strings.endActivity}
+          action={() => changeLivePause(livePaused)} />
         {notice ? <Text font="footnote" foregroundStyle="secondaryLabel">{notice}</Text> : null}
+      </Section>
+      <Section footer={<Text>{strings.backgroundLocationDescription}</Text>}>
+        <Toggle title={strings.backgroundLocationToggle} value={useBackgroundLocation}
+          onChanged={changeBackgroundLocation} />
+      </Section>
+      <Section header={<Text>{strings.diagnostics}</Text>} footer={<Text>{strings.diagnosticsLocation}</Text>}>
+        <Toggle title={strings.enableDiagnostics} value={recordDiagnostics} onChanged={changeDiagnostics} />
+        <Button title={strings.exportDiagnostics} systemImage="square.and.arrow.up" action={exportLog} />
       </Section>
     </List>
   </NavigationStack>
 }
 
 async function run() {
+  let latestCheck: ActivityCheck | undefined
+  let statusListener: StatusListener | undefined
+  const scheduler = watchSchedule(message => {
+    latestCheck = { time: Date.now(), message }
+    statusListener?.(latestCheck)
+  })
+  function observeActivity(listener: StatusListener) {
+    statusListener = listener
+    if (latestCheck) listener(latestCheck)
+    return () => {
+      if (statusListener === listener) statusListener = undefined
+    }
+  }
+  const events = typeof AppEvents === "undefined" ? undefined : AppEvents.scenePhase
+  const onPhase = (phase: "active" | "inactive" | "background") => {
+    logDiagnostic("app.phase", { phase })
+    if (phase === "active") scheduler.wakeInForeground()
+    if (phase === "background") scheduler.didEnterBackground()
+  }
+  let unlistenResume: (() => void) | undefined
+  let unlistenMinimize: (() => void) | undefined
   try {
-    await Navigation.present({ element: <Home /> })
+    // A swipe dismissal should hide the UI while the Live Activity scheduler keeps running.
+    if (typeof Script.enableMinimize === "function") Script.enableMinimize()
+    events?.addListener(onPhase)
+    if (typeof Script.onResume === "function") {
+      unlistenResume = Script.onResume(details => {
+        logDiagnostic("script.resumed")
+        if (details?.resumeFromMinimized) scheduler.wakeInForeground()
+        else scheduler.wake()
+      })
+    }
+    if (typeof Script.onMinimize === "function") {
+      unlistenMinimize = Script.onMinimize(() => logDiagnostic("script.minimized"))
+    }
+    if (diagnosticsEnabled()) logDiagnostic("script.started", diagnosticEnvironment())
+    scheduler.wakeInForeground()
+    await Navigation.present({
+      element: <Home scheduler={scheduler} observeActivity={observeActivity} />,
+      modalPresentationStyle: "pageSheet",
+    })
   } catch (error) {
     await Dialog.alert({ title: strings.appTitle, message: errorText(error), buttonLabel: strings.ok })
   } finally {
+    logDiagnostic("script.exiting")
+    events?.removeListener(onPhase)
+    unlistenResume?.()
+    unlistenMinimize?.()
+    await scheduler.close().catch(error => console.error(errorText(error)))
     Script.exit()
   }
 }

@@ -36,8 +36,13 @@ Download the project, copy `./NCTBus` into the Scripting scripts folder, and run
 ## Notes
 
 - The widget shows arrivals for watched routes at the watched stop closest to your current location by straight-line distance.
-- Background refresh for Live Activities requires a Scripting membership. With an Apple Developer account ($99 per year), you can ask AI to rebuild the project as a native iOS app.
+- Scripting Pro uses audio to keep scripts running in the background. On a device running iOS 27.0 and Scripting 3.2.2 (build 40), ActivityKit rejected local updates while background audio was the only reason Scripting was running. Opening NCTBus refreshes arrivals in this case.
+- To try background refresh using location, open NCTBus during a watch window, turn on **Use background location**, and give Scripting **Always** location access. Once the status reads **Background location running**, lock your device and check that the Live Activity’s update time advances. Location updates stop when the watch window ends, you pause the Live Activity, or you turn off the option.
 - To enable Live Activities, run the script manually or set up an automation in Shortcuts to run it for you.
+
+## Diagnostic log
+
+Turn on **Record Live Activity diagnostics** at the bottom of NCTBus, then lock your phone or switch apps until the issue recurs. The log is under **Files → On My iPhone → Scripting → NCTBus-diagnostics.log**. Use **Export Diagnostic Log** in NCTBus to save a copy elsewhere. Switching logging off stops recording and keeps the existing log available for export.
 
 ## API Documentation (NCTX)
 

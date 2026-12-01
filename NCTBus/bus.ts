@@ -1,5 +1,6 @@
 import { strings } from "./localization"
 import { type Stop, type Visit } from "./model"
+import { withTimeout } from "./timeout"
 
 const gateway = "https://nctx.arcticapi.com"
 
@@ -25,9 +26,21 @@ type VisitRecord = {
 }
 
 async function get<T>(path: string): Promise<T> {
-  const response = await fetch(gateway + path, { timeout: 7 })
-  if (!response.ok) throw new Error(strings.busServiceError(response.status))
-  return await response.json() as T
+  const controller = typeof AbortController === "undefined" ? undefined : new AbortController()
+  async function request() {
+    const response = await fetch(gateway + path, {
+      timeout: 7,
+      signal: controller?.signal,
+    })
+    if (!response.ok) throw new Error(strings.busServiceError(response.status))
+    return await response.json() as T
+  }
+  try {
+    return await withTimeout(request(), 10000, strings.busRequestTimedOut)
+  } catch (error) {
+    controller?.abort()
+    throw error
+  }
 }
 
 function toStop(record: StopRecord): Stop | null {
