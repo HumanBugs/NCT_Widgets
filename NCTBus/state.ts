@@ -1,3 +1,4 @@
+import { strings } from "./localization"
 import { type Watch } from "./model"
 
 export const defaultTicketURL = "group.uk.co.nctx.mobile://"
@@ -14,7 +15,7 @@ export function readWatches(): Watch[] {
 }
 
 export function saveWatches(watches: Watch[]) {
-  if (!Storage.set("nct.watches.v1", watches)) throw new Error("无法保存关注设置")
+  if (!Storage.set("nct.watches.v1", watches)) throw new Error(strings.watchSaveError)
 }
 
 export function readTicketURL() {
@@ -38,20 +39,10 @@ async function requestLocation(forceRequest: boolean, timeoutMs: number) {
     ])
     if (!location || !Number.isFinite(location.latitude) || !Number.isFinite(location.longitude)
       || (!forceRequest && Date.now() - location.timestamp > 5 * 60000)) {
-      throw new Error("无法取得当前位置，请检查 Scripting 定位权限")
+      throw new Error(strings.locationPermissionError)
     }
     return location
   } finally {
     if (timeout !== undefined) clearTimeout(timeout)
   }
-}
-
-const shortcutCheckKey = "nct.shortcutCheck.v1"
-
-export function readShortcutCheck() {
-  return Storage.get<{ time: number; message: string }>(shortcutCheckKey)
-}
-
-export function recordShortcutCheck(message: string) {
-  Storage.set(shortcutCheckKey, { time: Date.now(), message })
 }

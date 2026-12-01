@@ -1,6 +1,7 @@
 import {
   Button, List, Navigation, NavigationStack, Script, Section, Text, useEffect, useRef, useState, VStack, Widget,
 } from "scripting"
+import { strings } from "./localization"
 import { stopLive, watchSchedule } from "./activity"
 import { ArrivalRow } from "./arrival_views"
 import { loadVisits } from "./bus"
@@ -9,7 +10,7 @@ import {
   distanceMeters, errorText, inWindow, matchingVisits, timeLabel, watchesByDistance, windowLabel,
   type Coordinates, type Visit, type Watch,
 } from "./model"
-import { defaultTicketURL, locate, readShortcutCheck, readTicketURL, readWatches, saveWatches } from "./state"
+import { defaultTicketURL, locate, readTicketURL, readWatches, saveWatches } from "./state"
 
 type Board = { visits: Visit[]; time: number; error?: string }
 
@@ -20,7 +21,6 @@ function Home() {
   const [locationUnavailable, setLocationUnavailable] = useState(false)
   const [notice, setNotice] = useState("")
   const [activityCheck, setActivityCheck] = useState<{ time: number; message: string } | null>(null)
-  const [shortcutCheck, setShortcutCheck] = useState(readShortcutCheck)
   const [ticketURL] = useState(readTicketURL)
   const settingsBusy = useRef(false)
   const scheduler = useRef<ReturnType<typeof watchSchedule> | null>(null)
@@ -29,16 +29,12 @@ function Home() {
     const instance = watchSchedule(message => setActivityCheck({ time: Date.now(), message }))
     scheduler.current = instance
     instance.wake()
-    function resume() {
-      setShortcutCheck(readShortcutCheck())
-      instance.wake()
-    }
     const onPhase = (phase: "active" | "inactive" | "background") => {
-      if (phase === "active") resume()
+      if (phase === "active") instance.resume()
     }
     const events = typeof AppEvents === "undefined" ? undefined : AppEvents.scenePhase
     events?.addListener(onPhase)
-    const unlisten = typeof Script.onResume === "function" ? Script.onResume(resume) : undefined
+    const unlisten = typeof Script.onResume === "function" ? Script.onResume(instance.resume) : undefined
     return () => {
       events?.removeListener(onPhase)
       unlisten?.()
@@ -132,9 +128,10 @@ function Home() {
 
   async function remove(watch: Watch) {
     if (!await Dialog.confirm({
-      title: "删除关注",
-      message: watch.stop.name + " · " + watch.lines.join("、"),
-      confirmLabel: "删除",
+      title: strings.deleteWatch,
+      message: watch.stop.name + " · " + watch.lines.join(strings.listSeparator),
+      confirmLabel: strings.delete,
+      cancelLabel: strings.cancel,
     })) return
     try {
       persist(readWatches().filter(item => item.id !== watch.id))
@@ -147,7 +144,7 @@ function Home() {
     try {
       await stopLive()
       scheduler.current?.wake()
-      setNotice("已暂停当前时段的实时活动")
+      setNotice(strings.activityPaused)
     } catch (error) {
       setNotice(errorText(error))
     }
@@ -156,7 +153,7 @@ function Home() {
   async function openTickets() {
     try {
       if (!await Safari.openURL(ticketURL)) {
-        setNotice("无法打开车票入口，请检查 NCTX Buses 是否已安装或链接是否有效")
+        setNotice(strings.ticketError)
       }
     } catch (error) {
       setNotice(errorText(error))
@@ -164,54 +161,43 @@ function Home() {
   }
 
   return <NavigationStack>
-    <List navigationTitle="NCT 公交">
+    <List navigationTitle={strings.appTitle}>
       <Section>
-        <Button title="添加关注" systemImage="plus.circle" action={() => edit()} />
+        <Button title={strings.addWatch} systemImage="plus.circle" action={() => edit()} />
         {watches.length && locationUnavailable
-          ? <Text font="footnote" foregroundStyle="secondaryLabel">定位暂不可用，按添加顺序显示</Text> : null}
+          ? <Text font="footnote" foregroundStyle="secondaryLabel">{strings.locationUnavailable}</Text> : null}
       </Section>
-      {watches.length ? <Section header={<Text>实时活动状态</Text>}>
+      {watches.length ? <Section header={<Text>{strings.activityStatus}</Text>}>
         <Text font="footnote">
-          {activityCheck ? timeLabel(activityCheck.time) + " · " + activityCheck.message : "正在检查关注时段…"}
+          {activityCheck ? timeLabel(activityCheck.time) + " · " + activityCheck.message : strings.checkingWindows}
         </Text>
-        {shortcutCheck ? <Text font="footnote" foregroundStyle="secondaryLabel">
-          {"上次后台快捷指令 · " + timeLabel(shortcutCheck.time) + " · " + shortcutCheck.message}
-        </Text> : null}
       </Section> : null}
       {watchesByDistance(watches, location).map(watch => {
         const board = boards[watch.stop.code]
         const visits = matchingVisits(board?.visits ?? [], [watch], true)
-        const distance = location ? " · " + Math.round(distanceMeters(location, watch.stop)) + " 米" : ""
+        const distance = location ? " · " + strings.distance(Math.round(distanceMeters(location, watch.stop))) : ""
         return <Section key={watch.id} header={<Text>{watch.stop.name}</Text>}>
           <VStack alignment="leading" spacing={3}>
-            <Text font="subheadline">{watch.lines.join("、")}</Text>
+            <Text font="subheadline">{watch.lines.join(strings.listSeparator)}</Text>
             {watch.windows.map(window => <Text key={window.id} font="caption">{windowLabel(window)}</Text>)}
             <Text font="caption" foregroundStyle="secondaryLabel">
-              {watch.stop.code + distance + " · " + (inWindow(watch, Date.now()) ? "时段内" : "时段外")
-                + (board && !board.error ? " · " + timeLabel(board.time) + " 更新" : "")}
+              {watch.stop.code + distance + " · " + (inWindow(watch, Date.now()) ? strings.insideWindow : strings.outsideWindow)
+                + (board && !board.error ? " · " + strings.updatedAt(timeLabel(board.time)) : "")}
             </Text>
           </VStack>
           {!board || board.error || !visits.length
             ? <Text foregroundStyle="secondaryLabel">
-              {!board ? "正在加载…" : board.error ?? "近期预测中暂无符合时段的班次"}
+              {!board ? strings.loading : board.error ?? strings.noArrivalsInWindow}
             </Text> : null}
           {visits.map((visit, index) => <ArrivalRow key={index} visit={visit} />)}
-          <Button title="编辑关注" action={() => edit(watch)} />
-          <Button title="删除关注" role="destructive" action={() => remove(watch)} />
+          <Button title={strings.editWatch} action={() => edit(watch)} />
+          <Button title={strings.deleteWatch} role="destructive" action={() => remove(watch)} />
         </Section>
       })}
-      <Section header={<Text>快捷操作</Text>}>
-        <Button title={ticketURL === defaultTicketURL ? "打开 NCTX Buses" : "打开车票入口"}
+      <Section header={<Text>{strings.quickActions}</Text>}>
+        <Button title={ticketURL === defaultTicketURL ? strings.openNCTX : strings.openTickets}
           systemImage="qrcode" action={openTickets} />
-        <Button title="结束实时活动" action={endLive} />
-        <Button title="复制定时自动化链接" systemImage="link" action={async () => {
-          try {
-            await Pasteboard.setString(Script.createRunURLScheme(Script.name, { mode: "scheduled" }))
-            setNotice("已复制，可粘贴到快捷指令的「打开 URL」动作")
-          } catch (error) {
-            setNotice(errorText(error))
-          }
-        }} />
+        <Button title={strings.endActivity} action={endLive} />
         {notice ? <Text font="footnote" foregroundStyle="secondaryLabel">{notice}</Text> : null}
       </Section>
     </List>
@@ -222,7 +208,7 @@ async function run() {
   try {
     await Navigation.present({ element: <Home /> })
   } catch (error) {
-    await Dialog.alert({ title: "NCT 公交", message: errorText(error) })
+    await Dialog.alert({ title: strings.appTitle, message: errorText(error), buttonLabel: strings.ok })
   } finally {
     Script.exit()
   }

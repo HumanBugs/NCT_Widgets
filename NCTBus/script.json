@@ -3,5 +3,12 @@
   "icon": "bus.fill",
   "color": "blue",
   "version": "1.1.1",
-  "description": "Nottingham 公交到站、桌面小组件和实时活动"
+  "description": "Nottingham bus arrivals, home screen widgets, and Live Activities",
+  "localizedDescriptions": {
+    "zh": "Nottingham 公交到站、桌面小组件和实时活动"
+  },
+  "author": {
+    "name": "HumanBugs",
+    "homepage": "https://github.com/HumanBugs/NCT_Widgets"
+  }
 }

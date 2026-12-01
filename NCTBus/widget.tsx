@@ -1,6 +1,8 @@
-import { HStack, Image, Script, Text, VStack, Widget } from "scripting"
+import { Button, HStack, Image, Script, Spacer, Text, VStack, Widget } from "scripting"
+import { strings } from "./localization"
+import { refreshWidget } from "./app_intents"
 import { loadVisits } from "./bus"
-import { errorText, matchingVisits, nearestStop, timeLabel, type Visit } from "./model"
+import { errorText, matchingVisits, nearestStop, onlyWatchedStop, timeLabel, type Visit } from "./model"
 import { locate, readWatches } from "./state"
 
 const launchURL = Script.createRunURLScheme(Script.name)
@@ -11,14 +13,15 @@ const inset = accessory ? 2 : 13
 const limit = accessory ? 1 : Math.max(1, Math.min(narrow ? 3 : 8, Math.floor((height - inset * 2 - 43) / 23)))
 
 function WidgetArrival({ visit }: { visit: Visit }) {
-  const note = visit.cancelled ? "取消" : visit.realTime ? "" : "计划"
+  const note = visit.cancelled ? strings.cancelled : visit.realTime ? "" : strings.scheduled
+  const time = timeLabel(visit.time)
   return <HStack spacing={5}>
     <Text font={13} fontWeight="bold" foregroundStyle="systemBlue" lineLimit={1} layoutPriority={1}>{visit.line}</Text>
     <Text font={12} lineLimit={1} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-      {visit.destination || "终点未提供"}
+      {visit.destination || strings.destinationUnknown}
     </Text>
     <Text font={12} fontWeight="semibold" lineLimit={1} layoutPriority={1}>
-      {timeLabel(visit.time) + (visit.departure ? " 发" : "")}
+      {visit.departure ? strings.departureTime(time) : time}
     </Text>
     {note ? <Text font={10} lineLimit={1} layoutPriority={1} foregroundStyle="secondaryLabel">{note}</Text> : null}
   </HStack>
@@ -45,36 +48,47 @@ function Board({ name, visits, message, fetchedAt }: {
   >
     <HStack spacing={5}>
       <Image systemName="bus.fill" font={14} foregroundStyle="systemBlue" />
-      <Text font={15} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.8}>{name}</Text>
+      <Text font={15} fontWeight="semibold" lineLimit={1} minimumScaleFactor={0.8}
+        frame={{ maxWidth: "infinity", alignment: "leading" }}>{name}</Text>
     </HStack>
     {message ? <Text font={11} lineLimit={accessory ? 1 : 2} foregroundStyle="secondaryLabel">{message}</Text> : null}
     {visits.map((visit, index) => <WidgetArrival key={index} visit={visit} />)}
-    {fetchedAt && !accessory
-      ? <Text font={10} lineLimit={1} foregroundStyle="secondaryLabel">{timeLabel(fetchedAt) + " 更新"}</Text> : null}
+    {!accessory ? <VStack spacing={0}>
+      <Spacer minLength={0} />
+      <HStack spacing={5}>
+        {fetchedAt
+          ? <Text font={10} lineLimit={1} foregroundStyle="secondaryLabel">{strings.updatedAt(timeLabel(fetchedAt))}</Text> : null}
+        <Spacer minLength={0} />
+        <Button title="" systemImage="arrow.trianglehead.2.clockwise.rotate.90"
+          intent={refreshWidget(undefined)} buttonStyle="plain" font={14} accessibilityLabel={strings.refreshArrivals} />
+      </HStack>
+    </VStack> : null}
   </VStack>
 }
 
 async function run() {
-  let name = "NCT 公交"
+  let name = strings.appTitle
   let visits: Visit[] = []
   let message = ""
   let fetchedAt = 0
   try {
     const watches = readWatches()
     if (!watches.length) {
-      message = "打开 NCTBus 添加关注"
-    } else if (!Location.isAuthorizedForWidgetUpdates) {
-      message = "请允许小组件定位"
+      message = strings.openToAddWatch
     } else {
-      const location = await locate(true, 4800).catch(() => locate(false, 900))
-      const stop = nearestStop(watches, location)
-      if (!stop) throw new Error("找不到关注站台")
+      let stop = onlyWatchedStop(watches)
+      if (!stop) {
+        if (!Location.isAuthorizedForWidgetUpdates) throw new Error(strings.widgetLocationRequired)
+        const position = await locate(false, 2000).catch(() => locate(true, 2000))
+        stop = nearestStop(watches, position)
+      }
+      if (!stop) throw new Error(strings.watchedStopNotFound)
       name = stop.name
       visits = matchingVisits(
         await loadVisits(stop.code), watches.filter(watch => watch.stop.code === stop.code), false
       ).slice(0, limit)
       fetchedAt = Date.now()
-      if (!visits.length) message = "暂无关注线路的近期班次"
+      if (!visits.length) message = strings.noArrivals
     }
   } catch (error) {
     message = errorText(error)

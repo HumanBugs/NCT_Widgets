@@ -1,3 +1,4 @@
+import { strings } from "./localization"
 import { type Stop, type Visit } from "./model"
 
 const gateway = "https://nctx.arcticapi.com"
@@ -25,7 +26,7 @@ type VisitRecord = {
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(gateway + path, { timeout: 7 })
-  if (!response.ok) throw new Error("公交服务返回 HTTP " + response.status)
+  if (!response.ok) throw new Error(strings.busServiceError(response.status))
   return await response.json() as T
 }
 
@@ -54,7 +55,7 @@ export async function searchStops(query: string) {
 
 export async function loadStop(code: string) {
   const stop = toStop(await get<StopRecord>("/network/stops/" + encodeURIComponent(code)))
-  if (!stop) throw new Error("找不到带坐标的公交站台")
+  if (!stop) throw new Error(strings.stopCoordinatesMissing)
   return stop
 }
 

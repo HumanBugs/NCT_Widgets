@@ -1,6 +1,7 @@
 import {
   HStack, Image, LiveActivity, LiveActivityUI, LiveActivityUIExpandedCenter, Spacer, Text, VStack,
 } from "scripting"
+import { strings } from "./localization"
 import { ArrivalRow } from "./arrival_views"
 import { timeLabel, type Visit } from "./model"
 
@@ -17,10 +18,10 @@ function Arrivals({ data }: { data: ActivityData }) {
   return <VStack alignment="leading" spacing={5} padding={10}>
     <HStack spacing={6}>
       <Image systemName="bus.fill" foregroundStyle="systemBlue" />
-      <Text font="headline" lineLimit={1}>{data.stop || "NCT 公交"}</Text>
+      <Text font="headline" lineLimit={1}>{data.stop || strings.appTitle}</Text>
       <Spacer minLength={0} />
       {data.fetchedAt > 0
-        ? <Text font="caption2" foregroundStyle="secondaryLabel">{timeLabel(data.fetchedAt) + " 更新"}</Text> : null}
+        ? <Text font="caption2" foregroundStyle="secondaryLabel">{strings.updatedAt(timeLabel(data.fetchedAt))}</Text> : null}
     </HStack>
     {data.message ? <Text font="caption" foregroundStyle="secondaryLabel">{data.message}</Text> : null}
     {data.visits.map((visit, index) => <ArrivalRow key={index} visit={visit} compact />)}

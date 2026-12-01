@@ -1,3 +1,5 @@
+import { strings } from "./localization"
+
 export type Stop = {
   code: string
   name: string
@@ -33,7 +35,6 @@ export type Visit = {
 }
 
 export const weekdays = [1, 2, 3, 4, 5, 6, 0]
-export const dayNames = ["日", "一", "二", "三", "四", "五", "六"]
 
 const londonTime = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/London",
@@ -101,9 +102,9 @@ export function windowLabel(window: WatchWindow) {
     label = window.date
   } else {
     const days = weekdays.filter(day => window.days.includes(day))
-    label = days.length === 7 ? "每天" : days.map(day => "周" + dayNames[day]).join("、")
+    label = days.length === 7 ? strings.daily : days.map(day => strings.shortWeekdays[day]).join(strings.listSeparator)
   }
-  return label + " " + window.start + "–" + window.end + (window.end < window.start ? "（跨夜）" : "")
+  return label + " " + window.start + "–" + window.end + (window.end < window.start ? strings.overnight : "")
 }
 
 export function matchingVisits(visits: Visit[], watches: Watch[], useWindows: boolean, now = Date.now()) {
@@ -134,6 +135,11 @@ export function watchesByDistance(watches: Watch[], location: Coordinates | null
 
 export function nearestStop(watches: Watch[], location: Coordinates) {
   return watchesByDistance(watches, location)[0]?.stop
+}
+
+export function onlyWatchedStop(watches: Watch[]) {
+  const stop = watches[0]?.stop
+  return stop && watches.every(watch => watch.stop.code === stop.code) ? stop : undefined
 }
 
 export function errorText(error: unknown) {
