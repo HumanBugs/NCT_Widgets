@@ -15,7 +15,10 @@ type StopRecord = {
   _links?: { "transmodel:line"?: LineLink[] }
 }
 type VisitRecord = {
-  _links?: { "transmodel:line"?: LineLink }
+  _links?: {
+    "transmodel:line"?: LineLink
+    "timetable:journey"?: { id?: string; date?: string }
+  }
   destinationName?: string
   expectedArrivalTime?: string
   expectedDepartureTime?: string
@@ -78,6 +81,7 @@ export async function loadVisits(code: string): Promise<Visit[]> {
   )
   return (result._embedded?.["timetable:visit"] ?? []).flatMap(record => {
     const link = record._links?.["transmodel:line"]
+    const journey = record._links?.["timetable:journey"]
     const line = link?.name?.trim().toUpperCase()
     const choices = [
       { value: record.expectedArrivalTime, predicted: true, departure: false },
@@ -88,9 +92,14 @@ export async function loadVisits(code: string): Promise<Visit[]> {
     for (const choice of choices) {
       const time = Date.parse(choice.value ?? "")
       if (!line || !Number.isFinite(time)) continue
+      const lineId = (link?.id ?? (link?.operator ? link.operator + ":" + line : line)).toUpperCase()
+      const aimedTime = record.aimedArrivalTime ?? record.aimedDepartureTime
       return [{
+        journeyKey: journey?.id && journey.date
+          ? JSON.stringify([journey.id, journey.date])
+          : JSON.stringify([lineId, record.destinationName, aimedTime ?? time]),
         line,
-        lineId: (link?.id ?? (link?.operator ? link.operator + ":" + line : line)).toUpperCase(),
+        lineId,
         destination: record.destinationName ?? "",
         time,
         realTime: record.isRealTime === true && choice.predicted,

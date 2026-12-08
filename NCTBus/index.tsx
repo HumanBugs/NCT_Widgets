@@ -3,6 +3,7 @@ import {
 } from "scripting"
 import { strings } from "./localization"
 import { isLivePaused, resumeLive, stopLive, watchSchedule } from "./activity"
+import { readArrivalReminderMinutes, saveArrivalReminderMinutes } from "./arrival_notifications"
 import { ArrivalRow } from "./arrival_views"
 import { backgroundLocationEnabled, setBackgroundLocationEnabled } from "./background_location"
 import { loadVisits } from "./bus"
@@ -12,7 +13,7 @@ import {
   distanceMeters, errorText, inWindow, matchingVisits, timeLabel, watchesByDistance, windowLabel,
   type Coordinates, type Visit, type Watch,
 } from "./model"
-import { defaultTicketURL, locate, readTicketURL, readWatches, saveWatches } from "./state"
+import { defaultTicketURL, locate, readTicketURL, readWatches, saveWatches, syncWatches, watchKey } from "./state"
 
 type Board = { visits: Visit[]; time: number; error?: string }
 type ActivityCheck = { time: number; message: string }
@@ -30,15 +31,56 @@ function Home({ scheduler, observeActivity }: HomeProps) {
   const [notice, setNotice] = useState("")
   const [activityCheck, setActivityCheck] = useState<ActivityCheck | null>(null)
   const [livePaused, setLivePaused] = useState(isLivePaused)
+  const [reminderMinutes, setReminderMinutes] = useState(readArrivalReminderMinutes)
   const [useBackgroundLocation, setUseBackgroundLocation] = useState(backgroundLocationEnabled)
   const [recordDiagnostics, setRecordDiagnostics] = useState(diagnosticsEnabled)
   const [ticketURL] = useState(readTicketURL)
+  const [syncing, setSyncing] = useState(false)
+  const [syncStatus, setSyncStatus] = useState("")
+  const syncBusy = useRef(false)
   const settingsBusy = useRef(false)
   const activityActionBusy = useRef(false)
   useEffect(() => observeActivity(check => {
     setActivityCheck(check)
     setLivePaused(isLivePaused())
   }), [observeActivity])
+
+  async function refreshWatches() {
+    if (syncBusy.current) return
+    syncBusy.current = true
+    setSyncing(true)
+    try {
+      const { available, changed } = await syncWatches()
+      setSyncStatus(available ? strings.watchSyncUpToDate : strings.watchSyncUnavailable)
+      if (changed) {
+        setWatches(readWatches())
+        setLivePaused(isLivePaused())
+        scheduler.wakeInForeground()
+        void Widget.reloadAll()
+      }
+    } catch {
+      setSyncStatus(strings.watchSyncFailed)
+    } finally {
+      syncBusy.current = false
+      setSyncing(false)
+    }
+  }
+
+  useEffect(() => {
+    const onPhase = (phase: "active" | "inactive" | "background") => {
+      if (phase === "active") void refreshWatches()
+    }
+    const events = typeof AppEvents === "undefined" ? undefined : AppEvents.scenePhase
+    events?.addListener(onPhase)
+    const unlistenResume = typeof Script.onResume === "function"
+      ? Script.onResume(() => { void refreshWatches() })
+      : undefined
+    void refreshWatches()
+    return () => {
+      events?.removeListener(onPhase)
+      unlistenResume?.()
+    }
+  }, [scheduler])
 
   useEffect(() => {
     const codes = [...new Set(watches.map(watch => watch.stop.code))]
@@ -106,6 +148,7 @@ function Home({ scheduler, observeActivity }: HomeProps) {
     setLivePaused(isLivePaused())
     scheduler.wakeInForeground()
     void Widget.reloadAll()
+    void refreshWatches()
   }
 
   function changeBackgroundLocation(value: boolean) {
@@ -116,6 +159,25 @@ function Home({ scheduler, observeActivity }: HomeProps) {
       scheduler.wakeInForeground()
     } catch (error) {
       setNotice(errorText(error))
+    }
+  }
+
+  async function changeArrivalReminder() {
+    try {
+      const input = await Dialog.prompt({
+        title: strings.arrivalReminder,
+        message: strings.arrivalReminderPrompt,
+        defaultValue: String(reminderMinutes),
+        selectAll: true,
+        keyboardType: "numberPad",
+        confirmLabel: strings.save,
+        cancelLabel: strings.cancel,
+      })
+      if (input === null) return
+      setReminderMinutes(saveArrivalReminderMinutes(input))
+      scheduler.wakeInForeground()
+    } catch (error) {
+      await Dialog.alert({ title: strings.arrivalReminder, message: errorText(error), buttonLabel: strings.ok })
     }
   }
 
@@ -144,7 +206,7 @@ function Home({ scheduler, observeActivity }: HomeProps) {
       const updated = await Navigation.present<Watch | null>({ element: <WatchEditor watch={watch} /> })
       if (!updated) return
       const current = readWatches()
-      persist(watch ? current.map(item => item.id === watch.id ? updated : item) : [...current, updated])
+      persist(watch ? current.map(item => watchKey(item) === watchKey(watch) ? updated : item) : [...current, updated])
     } catch (error) {
       setNotice(errorText(error))
     } finally {
@@ -160,7 +222,7 @@ function Home({ scheduler, observeActivity }: HomeProps) {
       cancelLabel: strings.cancel,
     })) return
     try {
-      persist(readWatches().filter(item => item.id !== watch.id))
+      persist(readWatches().filter(item => watchKey(item) !== watchKey(watch)))
     } catch (error) {
       setNotice(errorText(error))
     }
@@ -248,6 +310,14 @@ function Home({ scheduler, observeActivity }: HomeProps) {
         <Button title={livePaused ? strings.resumeActivity : strings.endActivity}
           action={() => changeLivePause(livePaused)} />
         {notice ? <Text font="footnote" foregroundStyle="secondaryLabel">{notice}</Text> : null}
+      </Section>
+      <Section header={<Text>{strings.arrivalReminder}</Text>}>
+        <Button title={strings.arrivalReminderValue(reminderMinutes)} action={changeArrivalReminder} />
+      </Section>
+      <Section header={<Text>{strings.watchSync}</Text>}>
+        <Button title={syncing ? strings.watchSyncInProgress : strings.watchSyncNow}
+          systemImage="arrow.trianglehead.2.clockwise.rotate.90" action={refreshWatches} disabled={syncing} />
+        {syncStatus ? <Text font="footnote" foregroundStyle="secondaryLabel">{syncStatus}</Text> : null}
       </Section>
       <Section footer={<Text>{strings.backgroundLocationDescription}</Text>}>
         <Toggle title={strings.backgroundLocationToggle} value={useBackgroundLocation}

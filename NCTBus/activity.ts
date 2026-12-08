@@ -1,10 +1,11 @@
 import { LiveActivity } from "scripting"
 import { strings } from "./localization"
+import { readArrivalReminderMinutes, syncArrivalReminders } from "./arrival_notifications"
 import { backgroundLocationEnabled, backgroundLocationSession } from "./background_location"
 import { loadVisits } from "./bus"
 import { logDiagnostic } from "./diagnostics"
 import { activityName, createActivity, type ActivityData } from "./live_activity"
-import { activeWatches, activeWindowKeys, errorText, matchingVisits, nearestStop, onlyWatchedStop } from "./model"
+import { activeWatches, activeWindowKeys, errorText, matchingVisits, nearestStop, onlyWatchedStop, type Stop, type Visit } from "./model"
 import { locate, readWatches } from "./state"
 import { withTimeout } from "./timeout"
 
@@ -82,14 +83,13 @@ async function finishOutsideWindow() {
   return paused ? strings.activityPaused : ended ? stopped.message : strings.noActiveWindow
 }
 
-async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: boolean) {
-  if (!eligible().length) return finishOutsideWindow()
+async function prepareActivity(canReplaceLegacy: boolean) {
   if (!await withTimeout(LiveActivity.areActivitiesEnabled(), 5000, strings.activityStateTimedOut)) {
     throw new Error(strings.activitiesDisabled)
   }
 
   let activity = await currentActivity()
-  if (!eligible().length) return finishOutsideWindow()
+  if (!eligible().length) return null
   if (activity && canReplaceLegacy && typeof readSavedActivity() === "string") {
     // Older versions set a start deadline that could survive successful updates.
     logDiagnostic("activity.replaceLegacy")
@@ -97,7 +97,7 @@ async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: 
     if (ended === false) throw new Error(strings.activityEndError)
     activity = null
     liveInstance = undefined
-    if (!eligible().length) return finishOutsideWindow()
+    if (!eligible().length) return null
   }
   if (!activity) {
     activity = createActivity()
@@ -113,6 +113,24 @@ async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: 
     }
     liveInstance = activity
   }
+  return activity
+}
+
+async function syncLive(
+  getPosition: () => Promise<Position>,
+  canReplaceLegacy: boolean,
+  onArrivals: (stop: Stop, arrivals: Visit[]) => void,
+) {
+  if (!eligible().length) return finishOutsideWindow()
+  let activity: Activity | null = null
+  let activityError = ""
+  try {
+    activity = await prepareActivity(canReplaceLegacy)
+  } catch (error) {
+    activityError = errorText(error)
+    if (!readArrivalReminderMinutes()) throw error
+  }
+  if (!eligible().length) return finishOutsideWindow()
 
   let stage = strings.locationFailed
   let data: ActivityData
@@ -130,7 +148,7 @@ async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: 
         stop = nearestStop(watches, position)
       } catch (error) {
         const lastStop = Storage.get<{ id: string; code: string }>(activityStopKey)
-        stop = lastStop && lastStop.id === activity.activityId
+        stop = lastStop && lastStop.id === activity?.activityId
           ? watches.find(watch => watch.stop.code === lastStop.code)?.stop
           : undefined
         logDiagnostic("location.failed", { usingLastStop: Boolean(stop) })
@@ -151,6 +169,7 @@ async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: 
     }
 
     const visits = matchingVisits(arrivals, current.filter(watch => watch.stop.code === stopCode), true).slice(0, 3)
+    onArrivals(stop, arrivals)
     data = {
       stop: stop.name,
       visits,
@@ -161,10 +180,12 @@ async function syncLive(getPosition: () => Promise<Position>, canReplaceLegacy: 
     logDiagnostic("arrivals.refreshFailed", { errorType: error instanceof Error ? error.name : undefined })
     if (!eligible().length) return finishOutsideWindow()
     const message = stage + " · " + errorText(error)
+    if (!activity) return activityError + " · " + message
     await updateActivity(activity, { ...loading, message })
     return strings.activityStarted + " · " + message
   }
 
+  if (!activity) return activityError
   await updateActivity(activity, data)
   Storage.set(activityStopKey, { id: activity.activityId, code: stopCode })
   return strings.liveActivity + " · " + data.stop
@@ -256,23 +277,37 @@ export function watchSchedule(onStatus: (message: string) => void) {
       backgroundStatus = strings.backgroundRefreshUnavailable
     }
     if (closed) return
+    let reminderUpdate: Promise<string> | undefined
+    function updateReminders(stop?: Stop, arrivals?: Visit[]) {
+      return syncArrivalReminders(eligible, stop && arrivals ? { stop, arrivals } : undefined).then(
+        () => "",
+        error => {
+          logDiagnostic("reminders.failed", { errorType: error instanceof Error ? error.name : undefined })
+          return strings.arrivalReminderFailed
+        },
+      )
+    }
+    let status: string
     try {
-      const status = await syncLive(async () => {
+      status = await syncLive(async () => {
         const latest = locationSession.position()
         if (latest && Date.now() - latest.timestamp < 120000) return latest
         if (!position || Date.now() - position.timestamp >= 120000) {
           position = await locate(true).catch(() => locate(false, 1500))
         }
         return position
-      }, canReplaceLegacy)
-      onStatus(backgroundStatus && eligible().length ? status + " · " + backgroundStatus : status)
+      }, canReplaceLegacy, (stop, arrivals) => {
+        reminderUpdate = updateReminders(stop, arrivals)
+      })
     } catch (error) {
       logDiagnostic("refresh.failed", { errorType: error instanceof Error ? error.name : undefined })
-      onStatus(errorText(error))
+      status = errorText(error)
     }
+    const reminderStatus = await (reminderUpdate ?? updateReminders())
+    onStatus([status, eligible().length ? backgroundStatus : undefined, reminderStatus].filter(Boolean).join(" · "))
 
     try {
-      if (keepingAlive && (closed || !eligible().length || !await currentActivity())) {
+      if (keepingAlive && (closed || !eligible().length || (!readArrivalReminderMinutes() && !await currentActivity()))) {
         await releaseKeepAlive()
       }
     } catch (error) {

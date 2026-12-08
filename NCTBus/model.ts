@@ -25,6 +25,7 @@ export type Watch = {
 }
 
 export type Visit = {
+  journeyKey?: string
   line: string
   lineId: string
   destination: string
